@@ -1,0 +1,19 @@
+import {registerSpecial,special} from '../../core/special-items.js?v=0.10';
+import {PARTS,itemName} from '../../core/catalog.js?v=0.10';
+import {levelMultiplier} from '../../core/progression.js?v=0.10';
+import {makeSpecial,editable,owned,consume,rememberGrowth,installGrowthCommit} from './shared.js?v=0.10';
+const directions={right:[1,0],down:[0,1],left:[-1,0],up:[0,-1]},names={right:'右',down:'下',left:'左',up:'上'};
+export const makeFurnace=()=>{const p=makeSpecial('gold-furnace','prism',[[0,0],[0,1]]);p.components['rpg:special']={id:'gold-furnace',fuel:0,direction:'right'};return p;};
+export function furnaceAura(p){const [dx,dy]=directions[special(p).direction]||directions.right,self=new Set(p.shape.map(([x,y])=>`${p.x+x},${p.y+y}`)),cells=(p.level>=7?p.shape:[[0,0]]).map(([x,y])=>[p.x+x+dx,p.y+y+dy]).filter(pos=>!self.has(String(pos)));return{cells,affects:card=>!!card&&(card.damage>0||card.block>0),label:`攻击 / 护盾 +${Math.round(10*levelMultiplier(p.level))}% · ${names[special(p).direction]||'右'}`};}
+export function fuelValue(p){return p.level*Math.min(8,1+Math.floor(Math.sqrt(PARTS[p.type]?.power||0)/3));}
+export function growFurnace(p,amount){const data=special(p);data.fuel=(data.fuel||0)+amount;while(p.level<10&&data.fuel>=p.level*6){data.fuel-=p.level*6;p.level++;}if(p.level===10)data.fuel=0;}
+function sources(s,id){return[...s.bag,...(!s.run?s.warehouse:[])].filter(p=>p.id!==id&&p.kind==='part'&&!special(p)&&p.shape.length===1&&!p.gems.length&&(!s.run||s.run.acquired.some(q=>q.id===p.id)));}
+export function installGoldFurnace(game){
+ const remove=[registerSpecial({id:'gold-furnace',make:makeFurnace,icon:'flame',name:()=> '噬金炉心',category:'relic',lore:'炉火记得每一件被投入的旧物，也记得它们未竟的锋芒。',description:p=>`炉温 ${special(p).fuel||0}/${p.level<10?p.level*6:'MAX'}。${furnaceAura(p).label}。4 级可调向，7 级覆盖所选方向外缘。局内只吞本次拾取部件，按拾取时价值计温；成功撤离保留。`,auraPreview:(_s,p)=>furnaceAura(p),actions:(s,p)=>[{label:'投入部件',disabled:!!s.combat||p.level>=10,choices:sources(s,p.id).map(source=>{const raw=s.run?s.run.acquired.find(q=>q.id===source.id):source,value=fuelValue(raw);return{label:`${itemName(source)} · Lv.${source.level} · +${value}`,command:'rpg:furnace-feed',payload:{id:p.id,source:source.id},confirmation:`消耗 ${itemName(source)}，炉温 +${value}。投入后不可取回，满级后多余炉温不返还。`};})},...Object.keys(directions).map(direction=>({label:'朝向 · '+names[direction],command:'rpg:furnace-direction',payload:{id:p.id,direction},immediate:true,disabled:!!s.combat||p.level<4||special(p).direction===direction}))]})];
+ remove.push(installGrowthCommit(game,['gold-furnace']));
+ remove.push(game.registerCommand('rpg:furnace-feed',(s,{id,source})=>{editable(s);const p=owned(s,id),q=sources(s,id).find(p=>p.id===source);if(special(p)?.id!=='gold-furnace'||p.level>=10||!q)throw Error('无法投入');const raw=s.run?s.run.acquired.find(p=>p.id===source):q,value=fuelValue(raw);consume(s,q);growFurnace(p,value);rememberGrowth(s,p);return{level:p.level};}));
+ remove.push(game.registerCommand('rpg:furnace-direction',(s,{id,direction})=>{editable(s);const p=owned(s,id);if(special(p)?.id!=='gold-furnace'||p.level<4||!directions[direction])throw Error('无法调向');special(p).direction=direction;rememberGrowth(s,p);}));
+ remove.push(game.registry.install({id:'rpg:gold-furnace',order:13,apply(card,{items,tool}){let bonus=0;for(const p of items)if(special(p)?.id==='gold-furnace'&&furnaceAura(p).cells.some(([x,y])=>tool.cells.some(([a,b])=>a===x&&b===y)))bonus=Math.max(bonus,.1*levelMultiplier(p.level));return{...card,damage:card.damage*(1+bonus),block:card.block*(1+bonus),effects:[...card.effects,...(bonus&&(card.damage||card.block)?[`炉火 +${Math.round(bonus*100)}%`]:[])]};}}));
+ remove.push(game.registerHook('battle:won',(_s,{reward,rng,kind})=>{if(rng()<(kind==='boss'?.18:kind==='elite'?.08:.025))reward.loot.push(makeFurnace());}));
+ return()=>remove.reverse().forEach(fn=>fn());
+}
